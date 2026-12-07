@@ -1,5 +1,5 @@
 --TEST--
-Test bsdiff_patch() rejects truncated diff files and diff files with extra data
+Test bsdiff_patch() rejects truncated diff files and diff files with extra compressed data, and ignores bytes after the compressed data
 --EXTENSIONS--
 bsdiff
 --FILE--
@@ -19,7 +19,8 @@ $cases = [];
 foreach ([1, 4, 10, 20, 40] as $n) {
     $cases["truncated by {$n} bytes"] = substr($diff, 0, -$n);
 }
-$cases['trailing data'] = $diff . 'GARBAGE';
+// A header that announces an empty new file, followed by the compressed data for the real one.
+$cases['extra compressed data'] = substr($diff, 0, 16) . pack('VV', 0, 0) . substr($diff, 24);
 $cases['corrupted data'] = substr_replace($diff, 'XXXX', (int) (strlen($diff) / 2), 4);
 
 foreach ($cases as $label => $data) {
@@ -35,6 +36,14 @@ var_dump(file_exists($patched_file));
 
 bsdiff_patch($old_file, $patched_file, $diff_file);
 var_dump(file_get_contents($patched_file) === file_get_contents($new_file));
+
+// Bytes after the end of the compressed data (an appended newline, signature, or a second bzip2 stream) are ignored.
+foreach (["\n", str_repeat("\0", 10), 'GARBAGE', substr($diff, 24)] as $trailer) {
+    file_put_contents($bad_file, $diff . $trailer);
+    unlink($patched_file);
+    bsdiff_patch($old_file, $patched_file, $bad_file);
+    var_dump(file_get_contents($patched_file) === file_get_contents($new_file));
+}
 ?>
 --CLEAN--
 <?php
@@ -50,7 +59,11 @@ truncated by 4 bytes: The diff file is corrupted (%s)
 truncated by 10 bytes: The diff file is corrupted (%s)
 truncated by 20 bytes: The diff file is corrupted (%s)
 truncated by 40 bytes: The diff file is corrupted (%s)
-trailing data: The diff file is corrupted (unexpected extra data)
+extra compressed data: The diff file is corrupted (unexpected extra data)
 corrupted data: The diff file is corrupted (%s)
 bool(false)
+bool(true)
+bool(true)
+bool(true)
+bool(true)
 bool(true)

@@ -457,7 +457,7 @@ typedef enum {
     PHP_BSDIFF_READ_CORRUPTED,  /* invalid bzip2 data */
     PHP_BSDIFF_READ_TRUNCATED,  /* the diff file ends in the middle of the bzip2 stream */
     PHP_BSDIFF_READ_END,        /* the bzip2 stream ended before the requested data could be read */
-    PHP_BSDIFF_READ_OVERSIZED,  /* data follows the end of the diff */
+    PHP_BSDIFF_READ_OVERSIZED,  /* the bzip2 stream has more data than the diff */
     PHP_BSDIFF_READ_EXCESSIVE,  /* more data requested than a valid diff can contain */
 } php_bsdiff_read_status;
 
@@ -541,8 +541,9 @@ static int bz2_read(const struct bspatch_stream* stream, void* buffer, int lengt
     return php_bsdiff_reader_read(r, (char *)buffer, (unsigned int)length);
 }
 
-/* Make sure the diff data ends exactly where bspatch() stopped reading: the bzip2 stream must end (which also verifies
- * its CRC), and nothing may follow it. Returns 0 on success, or -1 with r->status set. */
+/* Make sure the diff data ends exactly where bspatch() stopped reading: the bzip2 stream must end there (which also
+ * verifies its CRC). Bytes after the end of the bzip2 stream (e.g., an appended signature or newline) are ignored, as
+ * earlier versions did. Returns 0 on success, or -1 with r->status set. */
 static int php_bsdiff_reader_finish(php_bsdiff_reader *r)
 {
     char c;
@@ -560,11 +561,6 @@ static int php_bsdiff_reader_finish(php_bsdiff_reader *r)
         return -1;
     }
     r->status = PHP_BSDIFF_READ_OK;
-
-    if (r->bz.avail_in > 0 || (!r->eof && php_stream_read(r->in, &c, 1) > 0)) {
-        r->status = PHP_BSDIFF_READ_OVERSIZED;
-        return -1;
-    }
 
     return 0;
 }
