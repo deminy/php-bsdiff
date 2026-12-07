@@ -89,6 +89,30 @@ static void php_bsdiff_unlink(const char *path)
     }
 }
 
+/* Return 1 if path names the file open in s directly: a regular file, not reached through a symbolic link. On Windows,
+ * where the stream cannot be compared with the path, only the path is checked. */
+static int php_bsdiff_path_is_stream(php_stream_wrapper *wrapper, const char *path_for_open, php_stream *s,
+                                     php_stream_statbuf *link_ssb)
+{
+#ifndef PHP_WIN32
+    php_stream_statbuf ssb;
+#endif
+
+    if (!wrapper->wops->url_stat ||
+        wrapper->wops->url_stat(wrapper, path_for_open, PHP_STREAM_URL_STAT_LINK | PHP_STREAM_URL_STAT_QUIET, link_ssb, NULL) != 0 ||
+        !S_ISREG(link_ssb->sb.st_mode)) {
+        return 0;
+    }
+#ifndef PHP_WIN32
+    if (php_stream_stat(s, &ssb) != 0 ||
+        ssb.sb.st_dev != link_ssb->sb.st_dev ||
+        ssb.sb.st_ino != link_ssb->sb.st_ino) {
+        return 0;
+    }
+#endif
+    return 1;
+}
+
 /* Set the permission bits of a local output file, before any data is written to it. Uses the file descriptor where
  * possible, so that the path cannot be swapped for another file in between.
  *
@@ -101,7 +125,6 @@ static void php_bsdiff_set_mode(php_stream *s, const char *path, zend_long mode,
     php_stream_wrapper *wrapper = php_stream_locate_url_wrapper(path, &path_for_open, 0);
     php_stream_statbuf link_ssb;
 #ifndef PHP_WIN32
-    php_stream_statbuf ssb;
     int fd;
 #endif
 
@@ -110,17 +133,12 @@ static void php_bsdiff_set_mode(php_stream *s, const char *path, zend_long mode,
     }
 
     if (!created) {
-        if (!wrapper->wops->url_stat ||
-            wrapper->wops->url_stat(wrapper, path_for_open, PHP_STREAM_URL_STAT_LINK | PHP_STREAM_URL_STAT_QUIET, &link_ssb, NULL) != 0 ||
-            !S_ISREG(link_ssb.sb.st_mode)) {
+        if (!php_bsdiff_path_is_stream(wrapper, path_for_open, s, &link_ssb)) {
             return;
         }
 #ifndef PHP_WIN32
-        /* The path must still name the file that was opened, and that file must have no other links. */
-        if (php_stream_stat(s, &ssb) != 0 ||
-            ssb.sb.st_dev != link_ssb.sb.st_dev ||
-            ssb.sb.st_ino != link_ssb.sb.st_ino ||
-            ssb.sb.st_nlink != 1) {
+        /* The file must have no other links. */
+        if (link_ssb.sb.st_nlink != 1) {
             return;
         }
 #endif
@@ -142,9 +160,10 @@ static void php_bsdiff_set_mode(php_stream *s, const char *path, zend_long mode,
 /* Open an output file for writing. Returns NULL on failure.
  *
  * *is_plain is set if the file is a local file, which can have permissions set and be removed on failure. *created is
- * set if this call created the file. If so, it is a new regular file, which may be removed if writing it fails. Other
- * wrappers do not reliably support the "x" mode (php://temp, for example, opens read-only without "w"), so they are
- * always opened with "wb", and their files are never removed. */
+ * set if this call created the file and the path names it directly (not through a symbolic link). If so, it is a new
+ * regular file, which may be removed if writing it fails. Other wrappers do not reliably support the "x" mode
+ * (php://temp, for example, opens read-only without "w"), so they are always opened with "wb", and their files are
+ * never removed. */
 static php_stream *php_bsdiff_open_output(const char *path, int *is_plain, int *created)
 {
     const char *path_for_open = path;
@@ -161,7 +180,12 @@ static php_stream *php_bsdiff_open_output(const char *path, int *is_plain, int *
         }
         s = php_stream_open_wrapper((char *)path, "xb", 0, NULL);
         if (s) {
-            *created = 1;
+            php_stream_statbuf link_ssb;
+
+            /* PHP resolves symbolic links itself, so "x" follows a dangling link and creates its target. The path then
+             * names the link, not the new file, and removing it on failure would remove the link. Treat such a file
+             * as an existing one. */
+            *created = php_bsdiff_path_is_stream(wrapper, path_for_open, s, &link_ssb);
             return s;
         }
     }

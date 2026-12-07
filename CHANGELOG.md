@@ -9,7 +9,7 @@
 - `bsdiff_patch()`: the new file gets the permission bits of the old file without setuid/setgid/sticky bits. They are set through the file descriptor before any data is written, instead of by path after writing.
 - `bsdiff_patch()`: do not change the permissions of an existing output that is not a regular file (such as `/dev/null`, a terminal, or a FIFO), or of a file reached through a symbolic link or with other hard links. Before, they all got the permissions of the old file, which could make another user's file world-writable.
 - `bsdiff_patch()`: get the permissions of the old file from the opened stream instead of a separate `stat()` call, so stream wrappers and `open_basedir` are respected.
-- Remove the partially written output file when `bsdiff_diff()` or `bsdiff_patch()` fails, including when `bsdiff_diff()` exceeds the memory limit. Only local files that the call created are removed; existing files, symbolic links, devices, and files of other stream wrappers are left in place.
+- Remove the partially written output file when `bsdiff_diff()` or `bsdiff_patch()` fails, including when `bsdiff_diff()` exceeds the memory limit. Only local files that the call created are removed; existing files, symbolic links (including dangling ones, whose new target is also kept), devices, and files of other stream wrappers are left in place.
 - Fix a memory leak of about 7.5 MB of bzip2 state when `bsdiff_diff()` exceeds the memory limit.
 
 ### Changed
