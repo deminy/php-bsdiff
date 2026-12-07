@@ -249,6 +249,54 @@ static zend_string *php_bsdiff_read_stream(php_stream *s, size_t size_hint)
 #endif
 }
 
+/* The memory that the memory manager allocates for a block larger than PHP_BSDIFF_MM_MAX_LARGE_SIZE. Such blocks are
+ * allocated on their own, rounded up to the page size, or to the chunk size on Windows. */
+static uint64_t php_bsdiff_block_size(uint64_t size)
+{
+#ifdef PHP_WIN32
+    const uint64_t step = PHP_BSDIFF_MM_CHUNK_SIZE;
+#else
+    /* The memory manager rounds to the system page size, which can be 16 KB or 64 KB. */
+    long page = sysconf(_SC_PAGESIZE);
+    const uint64_t step = page > 4096 ? (uint64_t)page : 4096;
+#endif
+
+    if (size > UINT64_MAX - step) {
+        return UINT64_MAX;
+    }
+    return (size + step - 1) & ~(step - 1);
+}
+
+/* Check whether a block of the given size (0 for none), and then another reserve bytes, are likely to fit in
+ * memory_limit. This is a best-effort check: it cannot account for everything, so a fatal error is still possible very
+ * close to the limit. */
+static int php_bsdiff_fits_memory_limit(uint64_t size, uint64_t reserve)
+{
+    zend_long limit = PG(memory_limit);
+    uint64_t usage, available, min_needed, max_needed;
+
+    if (limit <= 0) {
+        return 1;
+    }
+
+    /* The limit applies to the memory that the memory manager has allocated, not the memory in use. */
+    usage = (uint64_t)zend_memory_usage(1);
+    if (usage >= (uint64_t)limit) {
+        return 0;
+    }
+    available = (uint64_t)limit - usage;
+
+    /* A smaller block may fit in a chunk that is already allocated, or need a new one. */
+    if (size > PHP_BSDIFF_MM_MAX_LARGE_SIZE) {
+        min_needed = max_needed = php_bsdiff_block_size(size);
+    } else {
+        min_needed = 0;
+        max_needed = size > 0 ? PHP_BSDIFF_MM_CHUNK_SIZE : 0;
+    }
+
+    return max_needed <= available && min_needed <= available && reserve <= available - min_needed;
+}
+
 /* Read a whole input file into memory. Throws and returns NULL on failure.
  *
  * If mode is not NULL, it receives the permission bits of the file (or -1 if the file is not a regular file, or its
@@ -279,6 +327,14 @@ static zend_string *php_bsdiff_read_file(const char *path, const char *label, ze
         if (is_reg && ssb.sb.st_size > 0 && (uint64_t)ssb.sb.st_size < (uint64_t)SIZE_MAX) {
             size_hint = (size_t)ssb.sb.st_size;
         }
+    }
+
+    /* Check large files before reading them: on PHP 8.6+, exceeding the hard memory limit ends the process. Files of up
+     * to half a chunk often fit into chunks that are already allocated, so they are not checked. */
+    if (size_hint > PHP_BSDIFF_MM_CHUNK_SIZE / 2 && !php_bsdiff_fits_memory_limit((uint64_t)size_hint + 32, 0)) {
+        php_stream_close(s);
+        zend_throw_exception_ex(ce_bsdiff_exception, 0, "The %s file \"%s\" is too large for the memory limit", label, path);
+        return NULL;
     }
 
     str = php_bsdiff_read_stream(s, size_hint);
@@ -533,52 +589,6 @@ static const char *php_bsdiff_read_error(php_bsdiff_read_status status)
 }
 /* }}} */
 
-/* The memory that the memory manager allocates for a block larger than PHP_BSDIFF_MM_MAX_LARGE_SIZE. Such blocks are
- * allocated on their own, rounded up to the page size, or to the chunk size on Windows. */
-static uint64_t php_bsdiff_block_size(uint64_t size)
-{
-#ifdef PHP_WIN32
-    const uint64_t step = PHP_BSDIFF_MM_CHUNK_SIZE;
-#else
-    const uint64_t step = 4096;
-#endif
-
-    if (size > UINT64_MAX - step) {
-        return UINT64_MAX;
-    }
-    return (size + step - 1) & ~(step - 1);
-}
-
-/* Check whether a block of the given size (0 for none), and then another reserve bytes, are likely to fit in
- * memory_limit. This is a best-effort check: it cannot account for everything, so a fatal error is still possible very
- * close to the limit. */
-static int php_bsdiff_fits_memory_limit(uint64_t size, uint64_t reserve)
-{
-    zend_long limit = PG(memory_limit);
-    uint64_t usage, available, min_needed, max_needed;
-
-    if (limit <= 0) {
-        return 1;
-    }
-
-    /* The limit applies to the memory that the memory manager has allocated, not the memory in use. */
-    usage = (uint64_t)zend_memory_usage(1);
-    if (usage >= (uint64_t)limit) {
-        return 0;
-    }
-    available = (uint64_t)limit - usage;
-
-    /* A smaller block may fit in a chunk that is already allocated, or need a new one. */
-    if (size > PHP_BSDIFF_MM_MAX_LARGE_SIZE) {
-        min_needed = max_needed = php_bsdiff_block_size(size);
-    } else {
-        min_needed = 0;
-        max_needed = size > 0 ? PHP_BSDIFF_MM_CHUNK_SIZE : 0;
-    }
-
-    return max_needed <= available && min_needed <= available && reserve <= available - min_needed;
-}
-
 /* Check that bsdiff_patch() is likely to fit in memory_limit, and throw an exception if not: with the output buffer for a
  * patched file of the given size if alloc_output is set, and in any case bzip2's decompressor block after it. */
 static int php_bsdiff_check_memory_limit(int64_t newsize, int alloc_output)
@@ -590,37 +600,50 @@ static int php_bsdiff_check_memory_limit(int64_t newsize, int alloc_output)
     return 1;
 }
 
-/* Add a block of the given size to the memory needed: blocks too large for a chunk to *huge (rounded as the memory
- * manager rounds them), smaller ones to *small. */
-static void php_bsdiff_add_block(uint64_t size, uint64_t *huge, uint64_t *small)
-{
-    uint64_t *total = size > PHP_BSDIFF_MM_MAX_LARGE_SIZE ? huge : small;
+/* The blocks that bsdiff_diff() holds at its peak, at most PHP_BSDIFF_DIFF_BLOCKS of them. */
+#define PHP_BSDIFF_DIFF_BLOCKS 6
 
-    if (size > PHP_BSDIFF_MM_MAX_LARGE_SIZE) {
-        size = php_bsdiff_block_size(size);
+/* Return the memory that the given blocks need when allocated together into new memory: blocks too large for a chunk
+ * on their own (rounded as the memory manager rounds them), smaller ones packed into as many whole chunks as they need,
+ * first fit in the order they are allocated. (Packing largest first can need fewer chunks than the memory manager
+ * does.) A chunk's first page holds the chunk's own header, and blocks inside a chunk are rounded to 4 KB pages. */
+static uint64_t php_bsdiff_blocks_memory(const uint64_t *sizes, int n)
+{
+    uint64_t free_in_chunk[PHP_BSDIFF_DIFF_BLOCKS], total = 0, size;
+    int chunks = 0, i, j;
+
+    for (i = 0; i < n; i++) {
+        if (sizes[i] > PHP_BSDIFF_MM_MAX_LARGE_SIZE) {
+            size = php_bsdiff_block_size(sizes[i]);
+            total = total > UINT64_MAX - size ? UINT64_MAX : total + size;
+            continue;
+        }
+        size = (sizes[i] + 4095) & ~(uint64_t)4095;
+        for (j = 0; j < chunks && free_in_chunk[j] < size; j++) {
+        }
+        if (j == chunks) {
+            free_in_chunk[chunks++] = PHP_BSDIFF_MM_CHUNK_SIZE - 4096;
+            total = total > UINT64_MAX - PHP_BSDIFF_MM_CHUNK_SIZE ? UINT64_MAX : total + PHP_BSDIFF_MM_CHUNK_SIZE;
+        }
+        free_in_chunk[j] -= size;
     }
-    *total = *total > UINT64_MAX - size ? UINT64_MAX : *total + size;
+
+    return total;
 }
 
 /* Check that bsdiff_diff() is likely to fit in memory_limit, and throw an exception if not. It allocates bzip2's
- * compressor state, then bsdiff()'s suffix array I, its buffer, and the suffix sort's array V, all at the same time.
- * The smaller blocks are assumed to need new chunks, as php_bsdiff_fits_memory_limit() does. */
+ * compressor state, then bsdiff()'s suffix array I, its buffer, and the suffix sort's array V, all at the same time,
+ * in this order.
+ * Like php_bsdiff_fits_memory_limit(), this assumes that none of them fit into chunks that are already allocated. */
 static int php_bsdiff_check_diff_memory_limit(size_t oldsize, size_t newsize)
 {
     uint64_t sa = ((uint64_t)oldsize + 1) * sizeof(int64_t);
-    uint64_t huge = 0, small = 0, needed;
+    const uint64_t sizes[PHP_BSDIFF_DIFF_BLOCKS] = {
+        PHP_BSDIFF_BZ_COMPRESS_ARR_SIZE, PHP_BSDIFF_BZ_COMPRESS_ARR_SIZE, PHP_BSDIFF_BZ_COMPRESS_SMALL_SIZE,
+        sa, (uint64_t)newsize + 1, sa,
+    };
+    uint64_t needed = php_bsdiff_blocks_memory(sizes, PHP_BSDIFF_DIFF_BLOCKS);
 
-    php_bsdiff_add_block(PHP_BSDIFF_BZ_COMPRESS_ARR_SIZE, &huge, &small);
-    php_bsdiff_add_block(PHP_BSDIFF_BZ_COMPRESS_ARR_SIZE, &huge, &small);
-    php_bsdiff_add_block(PHP_BSDIFF_BZ_COMPRESS_SMALL_SIZE, &huge, &small);
-    php_bsdiff_add_block(sa, &huge, &small);
-    php_bsdiff_add_block(sa, &huge, &small);
-    php_bsdiff_add_block((uint64_t)newsize + 1, &huge, &small);
-
-    /* Round the smaller blocks up to whole chunks; huge stays below UINT64_MAX - small after rounding in practice, and
-     * an overflow saturates. */
-    small = (small + PHP_BSDIFF_MM_CHUNK_SIZE - 1) / PHP_BSDIFF_MM_CHUNK_SIZE * PHP_BSDIFF_MM_CHUNK_SIZE;
-    needed = huge > UINT64_MAX - small ? UINT64_MAX : huge + small;
     if (!php_bsdiff_fits_memory_limit(0, needed)) {
         zend_throw_exception_ex(ce_bsdiff_exception, 0, "Creating the diff needs about " ZEND_ULONG_FMT " bytes, which exceeds the memory limit", (zend_ulong)needed);
         return 0;
@@ -675,7 +698,8 @@ PHP_FUNCTION(bsdiff_diff)
     }
 
     /* If a fatal error (e.g., memory_limit exhausted) happens while creating the diff, remove the partial diff file
-     * (if this call created it) before passing the error on. Memory allocated by bsdiff and bzip2 comes from emalloc,
+     * (if this call created it) before passing the error on. This is a fallback for PHP < 8.6, in case the memory check
+     * above was not enough; PHP 8.6+ does not bail out here. Memory allocated by bsdiff and bzip2 comes from emalloc,
      * so PHP reclaims it. */
     zend_try {
         ret = php_bsdiff_write_diff(diff_s, old_str, new_str);

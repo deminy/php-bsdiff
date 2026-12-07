@@ -1,5 +1,5 @@
 --TEST--
-Test bsdiff_diff() does not remove an existing diff file when it fails
+Test bsdiff_diff() leaves an existing diff file untouched when memory_limit is too low
 --EXTENSIONS--
 bsdiff
 --FILE--
@@ -12,7 +12,7 @@ file_put_contents($old_file, str_repeat("A", 524288));
 file_put_contents($new_file, str_repeat("B", 524288));
 file_put_contents($diff_file, 'existing');
 
-ini_set('memory_limit', '2M');
+ini_set('memory_limit', '8M');
 
 // The memory is checked before the diff file is opened, so an existing diff file is left untouched.
 try {

@@ -65,6 +65,8 @@
     <file name="023_bspatch_permissions_links.phpt" role="test"/>
     <file name="024_bspatch_small_memory_limit.phpt" role="test"/>
     <file name="025_bspatch_dangling_symlink_output.phpt" role="test"/>
+    <file name="026_write_failure_device_kept.phpt" role="test"/>
+    <file name="027_bsdiff_memory_limit_boundary.phpt" role="test"/>
    </dir>
   </dir>
  </contents>

@@ -1,5 +1,5 @@
 --TEST--
-Test bsdiff_diff() does not remove a symbolic link given as the diff file when it fails
+Test bsdiff_diff() leaves a symbolic link given as the diff file untouched when memory_limit is too low
 --EXTENSIONS--
 bsdiff
 --SKIPIF--
@@ -19,7 +19,7 @@ file_put_contents($target, 'existing');
 @unlink($link);
 symlink($target, $link);
 
-ini_set('memory_limit', '2M');
+ini_set('memory_limit', '8M');
 
 try {
     bsdiff_diff($old_file, $new_file, $link);

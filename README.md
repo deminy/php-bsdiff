@@ -73,6 +73,8 @@ In case BZip2 can't be found automatically, use option `--with-bz2` to specify t
 ./configure --with-bz2=/usr/local/opt/bzip2
 ```
 
+On 32-bit platforms, build the extension with the same compiler flags as PHP itself (e.g., `CFLAGS="$PHP_CFLAGS" ./configure` in the official Docker images), so that both agree on `-D_FILE_OFFSET_BITS=64`.
+
 ## Usage
 
 There are two PHP functions added by the extension:

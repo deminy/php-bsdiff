@@ -16,7 +16,7 @@ $data = hex2bin('425a6839314159265359045383c500000060004000040020002100828317724
 
 $messages = [];
 for ($size = 1 << 20; $size <= 32 << 20; $size += 256 << 10) {
-    file_put_contents($diff_file, 'ENDSLEY/BSDIFF43' . pack('P', $size) . $data);
+    file_put_contents($diff_file, 'ENDSLEY/BSDIFF43' . pack('VV', $size, 0) . $data);
     try {
         bsdiff_patch($old_file, $patched_file, $diff_file);
     } catch (BsdiffException $e) {

@@ -11,7 +11,8 @@
 - `bsdiff_patch()`: get the permissions of the old file from the opened stream instead of a separate `stat()` call, so stream wrappers and `open_basedir` are respected.
 - Remove the partially written output file when `bsdiff_diff()` or `bsdiff_patch()` fails, including when `bsdiff_diff()` exceeds the memory limit. Only local files that the call created are removed; existing files, symbolic links (including dangling ones, whose new target is also kept), devices, and files of other stream wrappers are left in place.
 - Fix a memory leak of about 7.5 MB of bzip2 state when `bsdiff_diff()` exceeds the memory limit.
-- `bsdiff_diff()`: check before opening the diff file that the inputs are likely to fit in `memory_limit`, and throw a `BsdiffException` if not, instead of causing a fatal error. On PHP 8.6, where memory errors in extensions are delayed or end the process, this is the only way to keep a partial diff file from being left behind. This check is best effort and errs on the side of caution, so it can reject inputs that would just have fit.
+- `bsdiff_diff()`: check before opening the diff file that the inputs are likely to fit in `memory_limit`, and throw a `BsdiffException` if not, instead of causing a fatal error. On PHP 8.6, where a memory error inside an extension is only raised after the function returns, and exceeding the hard limit ends the process without cleanup, the fallback that removes a partial diff file after a fatal error no longer works. This check is best effort and errs on the side of caution, so it can reject inputs that would just have fit.
+- Throw a `BsdiffException` when an input file larger than 1 MB does not fit in `memory_limit`, before reading it. On PHP 8.6, reading it could otherwise end the process.
 
 ### Changed
 
