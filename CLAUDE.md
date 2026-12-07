@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A PHP extension (C) exposing `bsdiff_diff()` and `bsdiff_patch()` plus a `BsdiffException` class. Supports PHP 7.2 through 8.5 on Linux, macOS, and Windows. Requires libbz2. Distributed through PECL (`package.xml`) and PIE (`composer.json`).
+A PHP extension (C) exposing `bsdiff_diff()` and `bsdiff_patch()` plus a `BsdiffException` class. Supports PHP 7.2 through 8.6 on Linux, macOS, and Windows. Requires libbz2. Distributed through PECL (`package.xml`) and PIE (`composer.json`).
 
 ## Build and test
 
@@ -21,7 +21,7 @@ make test TESTS=tests/002_basic.phpt          # run a single test
 
 To clean generated build files: `phpize --clean` (or `make clean` for objects only).
 
-CI (`.github/workflows/ci.yml`) builds and tests every PHP version from 7.2 to 8.5 on Ubuntu, macOS, and Windows (NTS and TS, via `php/php-windows-builder`). Windows builds use `config.w32`, so build changes must be made in both `config.m4` and `config.w32`.
+CI (`.github/workflows/ci.yml`) builds and tests every PHP version from 7.2 to 8.6 on Ubuntu, macOS, and Windows (NTS and TS, via `php/php-windows-builder`). Windows builds use `config.w32`, so build changes must be made in both `config.m4` and `config.w32`.
 
 ## Architecture
 
@@ -37,14 +37,15 @@ These rules matter, and tests check them:
 - All allocations, both the bsdiff library's and libbz2's, go through `emalloc`/`efree`. The library gets them via `stream.malloc`/`stream.free`; libbz2 gets them via `bzalloc`/`bzfree` on its low-level `bz_stream` API. They therefore count against `memory_limit` and show up in `memory_get_usage()` and PHP's leak detector, and PHP reclaims them if a fatal error (a longjmp) skips the cleanup code. Do not reintroduce libc `malloc`/`free`, or the `BZFILE` API, which allocates with `malloc`.
 - All file I/O goes through `php_stream`s (`php_stream_read`/`php_stream_write`; no `FILE*`), so stream wrappers and `open_basedir` behave the same on every platform. Do not use raw `fopen` or path-based `VCWD_*` calls on user-supplied paths.
 - Open files with explicit binary modes (`"rb"`/`"wb"`) for Windows.
-- Each function uses one `cleanup:` label that releases everything and ends with `if (EG(exception)) RETURN_THROWS();`. Errors throw `BsdiffException` through `zend_throw_exception_ex(ce_bsdiff_exception, ...)` and then `goto cleanup`. A failed run removes its partially written output file if it created that file; in `bsdiff_diff()`, a `zend_try` block does this for fatal errors too.
+- Each function uses one `cleanup:` label that releases everything and ends with `if (EG(exception)) RETURN_THROWS();`. Errors throw `BsdiffException` through `zend_throw_exception_ex(ce_bsdiff_exception, ...)` and then `goto cleanup`. A failed run removes its partially written output file if it created that file; in `bsdiff_diff()`, a `zend_try` block does this for fatal errors too (on PHP 8.6+, memory errors are delayed or end the process, so it relies on the memory check below instead).
+- `bsdiff_diff()` checks before opening the diff file that bzip2's compressor, the suffix arrays I and V, and bsdiff's buffer are likely to fit in `memory_limit` (`php_bsdiff_check_diff_memory_limit()`), so a low limit throws instead of causing a fatal error.
 - Everything in a diff file is untrusted. The output size in the header is checked against `SIZE_MAX` and (best effort) `memory_limit` before allocating, modeling how the Zend memory manager rounds blocks, together with the 3.4 MB block that bzip2's decompressor allocates later (`php_bsdiff_fits_memory_limit()`); the bzip2 stream must end exactly where `bspatch()` stops reading; and the amount of data `bspatch()` may read is capped, which stops control data that produces no output.
 - A local file written by `bsdiff_patch()` gets the old file's permission bits (`& 0777`), set through the file descriptor before any data is written. An existing file gets them only if it is a regular file that the path names directly (not through a symbolic link) and that has no other hard links; devices, FIFOs, and link targets keep their permissions.
 - Output files are opened through `php_bsdiff_open_output()`: local files are created with `"xb"` first, so the code knows whether it created them, and only files it created are removed on failure. Because PHP resolves symbolic links itself, `"xb"` follows a dangling link and creates its target; such a file does not count as created, since the path names the link. Other wrappers are opened with `"wb"`; they get no permission changes and are never removed.
 
 ### Tests
 
-Tests are `.phpt` files in `tests/`. They include leak checks (the `memory_get_usage()` delta must be exactly `0`, after warming up stream internals), `memory_limit` exhaustion checks that expect a fatal error, and binary round-trips. Temporary files use the `.out` suffix (gitignored) and are removed in `--CLEAN--`.
+Tests are `.phpt` files in `tests/`. They include leak checks (the `memory_get_usage()` delta must be exactly `0`, after warming up stream internals), `memory_limit` checks that expect a `BsdiffException` rather than a fatal error, and binary round-trips. Temporary files use the `.out` suffix (gitignored) and are removed in `--CLEAN--`.
 
 ## Release and packaging
 

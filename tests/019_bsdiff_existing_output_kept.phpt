@@ -14,12 +14,14 @@ file_put_contents($diff_file, 'existing');
 
 ini_set('memory_limit', '2M');
 
-// Only files that bsdiff_diff() created itself are removed after a failure.
-register_shutdown_function(function () use ($diff_file) {
-    var_dump(file_exists($diff_file));
-});
-
-bsdiff_diff($old_file, $new_file, $diff_file);
+// The memory is checked before the diff file is opened, so an existing diff file is left untouched.
+try {
+    bsdiff_diff($old_file, $new_file, $diff_file);
+} catch (BsdiffException $e) {
+    echo $e->getMessage(), PHP_EOL;
+}
+clearstatcache();
+var_dump(file_get_contents($diff_file));
 ?>
 --CLEAN--
 <?php
@@ -28,5 +30,5 @@ bsdiff_diff($old_file, $new_file, $diff_file);
 @unlink(__DIR__ . DIRECTORY_SEPARATOR . '019_diff.out');
 ?>
 --EXPECTF--
-Fatal error: Allowed memory size of %d bytes exhausted (tried to allocate %d bytes) in %s on line %d
-bool(true)
+Creating the diff needs about %d bytes, which exceeds the memory limit
+string(8) "existing"

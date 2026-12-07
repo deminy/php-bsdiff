@@ -11,9 +11,11 @@
 - `bsdiff_patch()`: get the permissions of the old file from the opened stream instead of a separate `stat()` call, so stream wrappers and `open_basedir` are respected.
 - Remove the partially written output file when `bsdiff_diff()` or `bsdiff_patch()` fails, including when `bsdiff_diff()` exceeds the memory limit. Only local files that the call created are removed; existing files, symbolic links (including dangling ones, whose new target is also kept), devices, and files of other stream wrappers are left in place.
 - Fix a memory leak of about 7.5 MB of bzip2 state when `bsdiff_diff()` exceeds the memory limit.
+- `bsdiff_diff()`: check before opening the diff file that the inputs are likely to fit in `memory_limit`, and throw a `BsdiffException` if not, instead of causing a fatal error. On PHP 8.6, where memory errors in extensions are delayed or end the process, this is the only way to keep a partial diff file from being left behind. This check is best effort and errs on the side of caution, so it can reject inputs that would just have fit.
 
 ### Changed
 
+- Support PHP 8.6, and test it in CI.
 - Use the low-level bzip2 API with `emalloc`/`efree`, so bzip2 memory counts against `memory_limit`.
 - Read and write diff files through PHP streams only, so stream wrappers work for the diff file on all platforms.
 - Error messages for corrupted diff data now give the reason, e.g., "The diff file is corrupted (unexpected end of data)". They replace "Failed to apply diff data".

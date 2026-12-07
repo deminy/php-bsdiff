@@ -21,11 +21,13 @@ symlink($target, $link);
 
 ini_set('memory_limit', '2M');
 
-register_shutdown_function(function () use ($target, $link) {
-    var_dump(is_link($link), file_exists($target));
-});
-
-bsdiff_diff($old_file, $new_file, $link);
+try {
+    bsdiff_diff($old_file, $new_file, $link);
+} catch (BsdiffException $e) {
+    echo $e->getMessage(), PHP_EOL;
+}
+clearstatcache();
+var_dump(is_link($link), file_get_contents($target));
 ?>
 --CLEAN--
 <?php
@@ -35,6 +37,6 @@ bsdiff_diff($old_file, $new_file, $link);
 @unlink(__DIR__ . DIRECTORY_SEPARATOR . '020_link.out');
 ?>
 --EXPECTF--
-Fatal error: Allowed memory size of %d bytes exhausted (tried to allocate %d bytes) in %s on line %d
+Creating the diff needs about %d bytes, which exceeds the memory limit
 bool(true)
-bool(true)
+string(8) "existing"

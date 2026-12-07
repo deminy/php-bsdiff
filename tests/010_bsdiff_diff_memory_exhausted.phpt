@@ -18,12 +18,14 @@ file_put_contents($new_file, str_repeat("B", 524288));
 // but high enough that PHP itself can still run.
 ini_set('memory_limit', '2M');
 
-// The partially written diff file is removed.
-register_shutdown_function(function () use ($diff_file) {
-    var_dump(file_exists($diff_file));
-});
-
-bsdiff_diff($old_file, $new_file, $diff_file);
+// The memory is checked before the diff file is created, so no diff file is left behind.
+try {
+    bsdiff_diff($old_file, $new_file, $diff_file);
+} catch (BsdiffException $e) {
+    echo $e->getMessage(), PHP_EOL;
+}
+clearstatcache();
+var_dump(file_exists($diff_file));
 ?>
 --CLEAN--
 <?php
@@ -32,5 +34,5 @@ bsdiff_diff($old_file, $new_file, $diff_file);
 @unlink(__DIR__ . DIRECTORY_SEPARATOR . '010_diff.out');
 ?>
 --EXPECTF--
-Fatal error: Allowed memory size of %d bytes exhausted (tried to allocate %d bytes) in %s on line %d
+Creating the diff needs about %d bytes, which exceeds the memory limit
 bool(false)
