@@ -28,7 +28,7 @@ foreach ($sizes as $label => $size) {
         bsdiff_patch($old_file, $patched_file, $diff_file);
         echo "{$label}: no exception", PHP_EOL;
     } catch (BsdiffException $e) {
-        echo "{$label}: ", preg_replace('/\(\d+ bytes\)/', '(N bytes)', $e->getMessage()), PHP_EOL;
+        echo "{$label}: ", preg_replace('/\d+ bytes/', 'N bytes', $e->getMessage()), PHP_EOL;
     }
 }
 var_dump(file_exists($patched_file));
@@ -45,5 +45,5 @@ memory_limit=128M
 INT64_MAX: The diff file is corrupted (invalid length information)
 2^32: The diff file is corrupted (invalid length information)
 2^32 - 1: The diff file is corrupted (invalid length information)
-1 GB: The patched file size (N bytes) exceeds the memory limit
+1 GB: Not enough memory to apply the diff (patched file size N bytes)
 bool(false)

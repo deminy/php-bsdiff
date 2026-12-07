@@ -20,7 +20,7 @@ for ($size = 1 << 20; $size <= 32 << 20; $size += 256 << 10) {
     try {
         bsdiff_patch($old_file, $patched_file, $diff_file);
     } catch (BsdiffException $e) {
-        $messages[preg_replace('/\(\d+ bytes\)/', '(N bytes)', $e->getMessage())] = true;
+        $messages[preg_replace('/\d+ bytes/', 'N bytes', $e->getMessage())] = true;
     }
 }
 echo implode(PHP_EOL, array_keys($messages)), PHP_EOL;
@@ -36,5 +36,5 @@ var_dump(file_exists($patched_file));
 memory_limit=16M
 --EXPECT--
 The diff file is corrupted (unexpected end of data)
-The patched file size (N bytes) exceeds the memory limit
+Not enough memory to apply the diff (patched file size N bytes)
 bool(false)

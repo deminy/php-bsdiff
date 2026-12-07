@@ -607,7 +607,7 @@ static const char *php_bsdiff_read_error(php_bsdiff_read_status status)
 static int php_bsdiff_check_memory_limit(int64_t newsize, int alloc_output)
 {
     if (!php_bsdiff_fits_memory_limit(alloc_output ? (uint64_t)newsize + 1 : 0, php_bsdiff_block_size(PHP_BSDIFF_BZ_DECOMPRESS_SIZE))) {
-        zend_throw_exception_ex(ce_bsdiff_exception, 0, "The patched file size (" ZEND_ULONG_FMT " bytes) exceeds the memory limit", (zend_ulong)newsize);
+        zend_throw_exception_ex(ce_bsdiff_exception, 0, "Not enough memory to apply the diff (patched file size " ZEND_ULONG_FMT " bytes)", (zend_ulong)newsize);
         return 0;
     }
     return 1;
@@ -774,6 +774,15 @@ PHP_FUNCTION(bsdiff_patch)
     if (!diff_s) {
         zend_throw_exception_ex(ce_bsdiff_exception, 0, "Cannot open diff file \"%s\" in read mode", diff_file);
         goto cleanup;
+    }
+    {
+        php_stream_statbuf ssb;
+
+        /* Reading a directory fails with a notice on some systems, which would be reported as a missing header. */
+        if (php_stream_stat(diff_s, &ssb) == 0 && S_ISDIR(ssb.sb.st_mode)) {
+            zend_throw_exception_ex(ce_bsdiff_exception, 0, "The diff file \"%s\" is a directory", diff_file);
+            goto cleanup;
+        }
     }
 
     /* Read header */

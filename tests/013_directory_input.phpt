@@ -32,6 +32,13 @@ try {
     echo str_replace(__DIR__ . DIRECTORY_SEPARATOR, '', $e->getMessage()), PHP_EOL;
 }
 var_dump(file_exists($patched_file));
+
+try {
+    bsdiff_patch($file, $patched_file, $dir);
+} catch (BsdiffException $e) {
+    echo str_replace(__DIR__ . DIRECTORY_SEPARATOR, '', $e->getMessage()), PHP_EOL;
+}
+var_dump(file_exists($patched_file));
 ?>
 --CLEAN--
 <?php
@@ -45,4 +52,6 @@ The old file "013_dir.out" is a directory
 The new file "013_dir.out" is a directory
 bool(false)
 The old file "013_dir.out" is a directory
+bool(false)
+The diff file "013_dir.out" is a directory
 bool(false)

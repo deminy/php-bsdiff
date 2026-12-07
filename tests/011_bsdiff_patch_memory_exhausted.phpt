@@ -35,5 +35,5 @@ var_dump(file_exists($patched_file));
 @unlink(__DIR__ . DIRECTORY_SEPARATOR . '011_patched.out');
 ?>
 --EXPECT--
-The patched file size (2097152 bytes) exceeds the memory limit
+Not enough memory to apply the diff (patched file size 2097152 bytes)
 bool(false)
