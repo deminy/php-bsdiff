@@ -62,9 +62,18 @@ a90a80973141592653590e09e2df015f8e4000c0000008200030804d4642a025a90a809731415926
 '));
 file_put_contents($diff_file, 'ENDSLEY/BSDIFF43' . pack('VV', 128 << 20, 0) . $data);
 
-$start = microtime(true);
+// On Linux and macOS max_execution_time counts CPU time, so measure CPU time: on a busy machine 1 second of CPU time
+// can take much longer than that. (On Windows it counts wall time, and CPU time is never more than that.)
+function cpu_time(): float
+{
+    $usage = getrusage();
+    return $usage['ru_utime.tv_sec'] + $usage['ru_utime.tv_usec'] / 1e6
+        + $usage['ru_stime.tv_sec'] + $usage['ru_stime.tv_usec'] / 1e6;
+}
+
+$start = cpu_time();
 register_shutdown_function(function () use ($start, $patched_file) {
-    echo PHP_EOL, 'stopped within 2 seconds: ', var_export(microtime(true) - $start < 2, true), PHP_EOL;
+    echo PHP_EOL, 'stopped within 2 seconds of CPU time: ', var_export(cpu_time() - $start < 2, true), PHP_EOL;
     var_dump(file_exists($patched_file));
 });
 try {
@@ -85,5 +94,5 @@ for (;;) {
 --EXPECTF--
 %AFatal error: Maximum execution time of 1 second exceeded in %s on line %d
 
-stopped within 2 seconds: true
+stopped within 2 seconds of CPU time: true
 bool(false)
