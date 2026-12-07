@@ -10,9 +10,9 @@
   <email>deminy@php.net</email>
   <active>yes</active>
  </lead>
- <date>2026-06-24</date>
+ <date>2026-12-07</date>
  <version>
-  <release>0.2.1</release>
+  <release>0.3.0</release>
   <api>0.1.0</api>
  </version>
  <stability>
@@ -21,7 +21,14 @@
  </stability>
  <license uri="https://opensource.org/license/bsd-3-clause">BSD-3-Clause AND BSD-2-Clause</license>
  <notes>
-- Add composer.json for installation via PIE (PHP Installer for Extensions).
+- Relicense under BSD-3-Clause (the bundled bsdiff library stays BSD-2-Clause).
+- Support PHP 8.6.
+- bsdiff_patch(): reject diff files that do not fit in memory (fixes a heap overflow on 32-bit platforms), truncated or corrupted diff files, and diff files with extra compressed data; limit the work crafted diff files can cause, and stop once max_execution_time is exceeded.
+- bsdiff_diff() and bsdiff_patch(): throw a BsdiffException instead of a fatal error when memory_limit is too low; throw on directories and read errors instead of treating them as empty files.
+- Remove partially written output files on failure, but never existing files, symbolic links, or devices.
+- bsdiff_patch(): set the new file's permissions through the file descriptor, without setuid/setgid/sticky bits, and leave existing non-regular or linked outputs alone.
+- Use the low-level bzip2 API with emalloc/efree, so bzip2 memory counts against memory_limit: bsdiff_diff() now needs a memory_limit of at least about 11 MB, bsdiff_patch() about 6 MB.
+- Some error messages changed; see CHANGELOG.md.
  </notes>
  <contents>
   <dir name="/">
@@ -86,6 +93,21 @@
   <configureoption default="/usr" name="with-bz2" prompt="BZip2 installation prefix"/>
  </extsrcrelease>
  <changelog>
+  <release>
+   <date>2026-06-24</date>
+   <version>
+    <release>0.2.1</release>
+    <api>0.1.0</api>
+   </version>
+   <stability>
+    <release>stable</release>
+    <api>stable</api>
+   </stability>
+   <license uri="http://www.php.net/license">PHP License</license>
+   <notes>
+- Add composer.json for installation via PIE (PHP Installer for Extensions).
+   </notes>
+  </release>
   <release>
    <date>2026-05-05</date>
    <version>
