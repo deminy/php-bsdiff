@@ -82,7 +82,7 @@ static void php_bsdiff_bzfree(void *opaque, void *ptr)
 }
 
 /* Remove an output file through its stream wrapper, so that open_basedir is respected. Only call this for files that
- * php_bsdiff_open_output() created. */
+ * php_bsdiff_open_output() reported as removable. */
 static void php_bsdiff_unlink(const char *path)
 {
     const char *path_for_open = path;
@@ -164,11 +164,11 @@ static void php_bsdiff_set_mode(php_stream *s, const char *path, zend_long mode,
 /* Open an output file for writing. Returns NULL on failure.
  *
  * *is_plain is set if the file is a local file, which can have permissions set and be removed on failure. *created is
- * set if this call created the file and the path names it directly (not through a symbolic link). If so, it is a new
- * regular file, which may be removed if writing it fails. Other wrappers do not reliably support the "x" mode
- * (php://temp, for example, opens read-only without "w"), so they are always opened with "wb", and their files are
- * never removed. */
-static php_stream *php_bsdiff_open_output(const char *path, int *is_plain, int *created)
+ * set if this call created the file, so that the stream is a new regular file whose permissions may be set. *removable
+ * is set if, in addition, the path names that file directly (not through a symbolic link), so that removing the path
+ * removes the file if writing it fails. Other wrappers do not reliably support the "x" mode (php://temp, for example,
+ * opens read-only without "w"), so they are always opened with "wb", and their files are never removed. */
+static php_stream *php_bsdiff_open_output(const char *path, int *is_plain, int *created, int *removable)
 {
     const char *path_for_open = path;
     php_stream_wrapper *wrapper = php_stream_locate_url_wrapper(path, &path_for_open, 0);
@@ -176,6 +176,7 @@ static php_stream *php_bsdiff_open_output(const char *path, int *is_plain, int *
 
     *is_plain = (wrapper == &php_plain_files_wrapper);
     *created = 0;
+    *removable = 0;
 
     if (*is_plain) {
         /* Check open_basedir once here, so that its warning is not repeated by the second open below. */
@@ -187,9 +188,9 @@ static php_stream *php_bsdiff_open_output(const char *path, int *is_plain, int *
             php_stream_statbuf link_ssb;
 
             /* PHP resolves symbolic links itself, so "x" follows a dangling link and creates its target. The path then
-             * names the link, not the new file, and removing it on failure would remove the link. Treat such a file
-             * as an existing one. */
-            *created = php_bsdiff_path_is_stream(wrapper, path_for_open, s, &link_ssb);
+             * names the link, not the new file, and removing it on failure would remove the link instead. */
+            *created = 1;
+            *removable = php_bsdiff_path_is_stream(wrapper, path_for_open, s, &link_ssb);
             return s;
         }
     }
@@ -679,7 +680,7 @@ PHP_FUNCTION(bsdiff_diff)
     zend_string *old_str = NULL;
     zend_string *new_str = NULL;
     php_stream *diff_s = NULL;
-    int is_plain, created;
+    int is_plain, created, removable;
     int ret = FAILURE;
 
     if (NULL == (old_str = php_bsdiff_read_file(old_file, "old", NULL))) {
@@ -704,7 +705,7 @@ PHP_FUNCTION(bsdiff_diff)
 
     /* The "b" flag is required for correctness on Windows when the extension is loaded by a host that has not set the
      * MSVC global `_fmode = _O_BINARY`. The flag is a no-op on POSIX systems. */
-    diff_s = php_bsdiff_open_output(diff_file, &is_plain, &created);
+    diff_s = php_bsdiff_open_output(diff_file, &is_plain, &created, &removable);
     if (!diff_s) {
         zend_throw_exception_ex(ce_bsdiff_exception, 0, "Cannot open the diff file \"%s\" in write mode", diff_file);
         goto cleanup;
@@ -718,14 +719,14 @@ PHP_FUNCTION(bsdiff_diff)
         ret = php_bsdiff_write_diff(diff_s, old_str, new_str);
     } zend_catch {
         php_stream_close(diff_s);
-        if (created) {
+        if (removable) {
             php_bsdiff_unlink(diff_file);
         }
         zend_bailout();
     } zend_end_try();
 
     php_stream_close(diff_s);
-    if (ret != SUCCESS && created) {
+    if (ret != SUCCESS && removable) {
         php_bsdiff_unlink(diff_file);
     }
 
@@ -761,7 +762,7 @@ PHP_FUNCTION(bsdiff_patch)
     uint8_t *new_buf = NULL;
     int64_t newsize;
     zend_long old_mode;
-    int is_plain, created;
+    int is_plain, created, removable;
     struct bspatch_stream stream;
     php_bsdiff_reader reader;
     int reader_initialized = 0;
@@ -883,7 +884,7 @@ PHP_FUNCTION(bsdiff_patch)
     diff_s = NULL;
 
     /* Write the new file */
-    new_s = php_bsdiff_open_output(new_file, &is_plain, &created);
+    new_s = php_bsdiff_open_output(new_file, &is_plain, &created, &removable);
     if (!new_s) {
         zend_throw_exception_ex(ce_bsdiff_exception, 0, "Failed to create the new file \"%s\"", new_file);
         goto cleanup;
@@ -896,7 +897,7 @@ PHP_FUNCTION(bsdiff_patch)
 
     if (newsize > 0 && (size_t)php_stream_write(new_s, (const char *)new_buf, (size_t)newsize) != (size_t)newsize) {
         php_stream_close(new_s);
-        if (created) {
+        if (removable) {
             php_bsdiff_unlink(new_file);
         }
         zend_throw_exception_ex(ce_bsdiff_exception, 0, "Failed to write to the new file \"%s\"", new_file);

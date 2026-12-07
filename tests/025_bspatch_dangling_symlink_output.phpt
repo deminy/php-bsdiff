@@ -1,5 +1,5 @@
 --TEST--
-Test bsdiff_patch() does not treat a file created through a dangling symbolic link as its own
+Test bsdiff_patch() through a dangling symbolic link: the new target gets the old file's permissions, the link is kept
 --EXTENSIONS--
 bsdiff
 --SKIPIF--
@@ -19,8 +19,8 @@ file_put_contents($new_file, str_repeat("Hello PHP", 1999));
 bsdiff_diff($old_file, $new_file, $diff);
 chmod($old_file, 0700);
 
-// The "x" mode follows the dangling link and creates its target, but the path names the link, so the new target is
-// handled like a file reached through a link: it keeps its permissions and is never removed on failure.
+// The "x" mode follows the dangling link and creates its target. This call created the target, so it gets the old
+// file's permissions (as in v0.2.1), but the path names the link, so a failure would never remove it.
 @unlink($target);
 @unlink($link);
 symlink($target, $link);
@@ -42,5 +42,5 @@ var_dump(file_get_contents($target) === file_get_contents($new_file));
 ?>
 --EXPECT--
 bool(true)
-644
+700
 bool(true)
