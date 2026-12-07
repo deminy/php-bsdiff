@@ -459,6 +459,7 @@ typedef enum {
     PHP_BSDIFF_READ_END,        /* the bzip2 stream ended before the requested data could be read */
     PHP_BSDIFF_READ_OVERSIZED,  /* the bzip2 stream has more data than the diff */
     PHP_BSDIFF_READ_EXCESSIVE,  /* more data requested than a valid diff can contain */
+    PHP_BSDIFF_READ_TIMEOUT,    /* max_execution_time was exceeded */
 } php_bsdiff_read_status;
 
 typedef struct {
@@ -472,6 +473,16 @@ typedef struct {
     char buf[PHP_BSDIFF_BUF_SIZE];
 } php_bsdiff_reader;
 
+/* Whether max_execution_time has been exceeded. PHP only acts on it once this function returns to the engine. */
+static int php_bsdiff_timed_out(void)
+{
+#if PHP_VERSION_ID >= 80200
+    return zend_atomic_bool_load_ex(&EG(timed_out));
+#else
+    return EG(timed_out);
+#endif
+}
+
 /* Decompress exactly length bytes into buffer. Returns 0 on success, or -1 with r->status set. */
 static int php_bsdiff_reader_read(php_bsdiff_reader *r, char *buffer, unsigned int length)
 {
@@ -482,6 +493,12 @@ static int php_bsdiff_reader_read(php_bsdiff_reader *r, char *buffer, unsigned i
     r->bz.next_out = buffer;
     r->bz.avail_out = length;
     while (r->bz.avail_out > 0) {
+        /* A crafted diff can keep bspatch() busy for a long time (see bz2_read()), so stop once the script is out of
+         * time instead of running until PHP's hard timeout kills the process. */
+        if (php_bsdiff_timed_out()) {
+            r->status = PHP_BSDIFF_READ_TIMEOUT;
+            return -1;
+        }
         if (r->stream_end) {
             r->status = PHP_BSDIFF_READ_END;
             return -1;
@@ -842,7 +859,11 @@ PHP_FUNCTION(bsdiff_patch)
             newsize,
             &stream) ||
         php_bsdiff_reader_finish(&reader)) {
-        zend_throw_exception_ex(ce_bsdiff_exception, 0, "The diff file is corrupted (%s)", php_bsdiff_read_error(reader.status));
+        if (reader.status == PHP_BSDIFF_READ_TIMEOUT) {
+            zend_throw_exception_ex(ce_bsdiff_exception, 0, "Maximum execution time exceeded while applying the diff");
+        } else {
+            zend_throw_exception_ex(ce_bsdiff_exception, 0, "The diff file is corrupted (%s)", php_bsdiff_read_error(reader.status));
+        }
         goto cleanup;
     }
 

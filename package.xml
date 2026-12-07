@@ -67,6 +67,7 @@
     <file name="025_bspatch_dangling_symlink_output.phpt" role="test"/>
     <file name="026_write_failure_device_kept.phpt" role="test"/>
     <file name="027_bsdiff_memory_limit_boundary.phpt" role="test"/>
+    <file name="028_bspatch_max_execution_time.phpt" role="test"/>
    </dir>
   </dir>
  </contents>
