@@ -3,8 +3,8 @@
 ### Fixed
 
 - `bsdiff_patch()`: reject output sizes in the diff header that do not fit in memory. This fixes a heap overflow on 32-bit platforms with crafted diff files. Lengths that exceed `memory_limit` throw a `BsdiffException` instead of causing a fatal error; this check is best effort, so lengths very close to the limit can still cause a fatal error.
-- `bsdiff_patch()`: verify that the compressed data ends exactly where the patch ends (including its CRC), so truncated diff files and diff files with extra compressed data are rejected. Bytes after the end of the compressed data are still ignored.
-- `bsdiff_patch()`: limit how long crafted diff files whose control data produces no output can run. The amount of data read is capped at 25 times the new file size in the header (plus 24 bytes), so the limit still grows with that size, which the diff file chooses. Reading also stops once `max_execution_time` is exceeded, so PHP reports a normal timeout instead of its hard timeout ending the process.
+- `bsdiff_patch()`: verify that the compressed data ends exactly where the patch ends (including its CRC), so truncated diff files and diff files with extra compressed data are rejected. Bytes after the end of the compressed data are still ignored, but only after a complete bzip2 stream: a diff file whose header gives a new size of 0 and that has no bzip2 data, only other bytes, is now rejected (v0.2.1 accepted it; `bsdiff_diff()` always writes a bzip2 stream).
+- `bsdiff_patch()`: limit how long crafted diff files whose control data produces no output can run. The amount of data read is capped at 25 times the new file size in the header (plus 24 bytes), so the limit still grows with that size, which the diff file chooses. Reading also stops once `max_execution_time` is exceeded, so PHP reports a normal timeout instead of its hard timeout ending the process. The function throws a `BsdiffException` at that point, but PHP raises the timeout fatal error first, so the exception cannot be caught; it shows up as "Uncaught BsdiffException" before the timeout error.
 - Throw an exception when an input file is a directory or a read error occurs, instead of treating it as an empty file. A directory given as the diff file to `bsdiff_patch()` is reported as "The diff file \"...\" is a directory" (previously "Failed to read data from the diff file"). (Before PHP 7.4, read errors are detected for local files only, as a short read.)
 - `bsdiff_patch()`: the new file gets the permission bits of the old file without setuid/setgid/sticky bits. They are set through the file descriptor before any data is written, instead of by path after writing.
 - `bsdiff_patch()`: do not change the permissions of an existing output that is not a regular file (such as `/dev/null`, a terminal, or a FIFO), or of a file reached through a symbolic link or with other hard links. Before, they all got the permissions of the old file, which could make another user's file world-writable.
@@ -25,7 +25,7 @@
 - `bsdiff_diff()`: "Failed to complete writing data to the diff file" no longer ends with "(bz2err=N)".
 - Windows: configuration fails with an error when BZip2 is not found, instead of failing later at link time.
 - `bsdiff_patch()` reports control data that exceeds what a valid diff can contain as "The diff file is corrupted (too much control data)".
-- bzip2 state now counts against `memory_limit`: about 7.6 MB for `bsdiff_diff()` and 3.5 MB for `bsdiff_patch()`. Scripts that ran close to their memory limit may need a higher one; `bsdiff_patch()` needs a `memory_limit` of at least about 6 MB.
+- bzip2 state now counts against `memory_limit`: about 7.6 MB for `bsdiff_diff()` and 3.5 MB for `bsdiff_patch()`. Scripts that ran close to their memory limit may need a higher one: `bsdiff_diff()` needs a `memory_limit` of at least about 11 MB (v0.2.1 worked with 2 MB), and `bsdiff_patch()` at least about 6 MB.
 
 ## v0.2.1 (2026-06-24)
 
